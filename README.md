@@ -12,7 +12,7 @@ Projeto da disciplina de **Banco de Dados II**. A ideia é entender como um banc
 |--------|-----------|--------|
 | **M1** | Guarda e lê dados em um arquivo, dividido em páginas de 4096 bytes | Pronto |
 | **M2** | Cache na memória (Buffer Pool) para não ler o disco toda hora | Pronto |
-| M3 | Índice em Árvore B+ | A fazer |
+| **M3** | Índice em Árvore B+: acha um registro pelo id sem ler a tabela inteira | Pronto |
 | M4 | Leitura de comandos SQL e catálogo de tabelas | A fazer |
 | M5 | Execução das consultas | A fazer |
 | M6 | Transações (`BEGIN`, `COMMIT`, `ROLLBACK`) | A fazer |
@@ -60,6 +60,26 @@ Ler do disco é **lento**; ler da memória RAM é **rápido**. Então o cache gu
 - **LRU** (*Least Recently Used*, "menos usada recentemente"): quando o cache enche, sai a página que está há mais tempo sem ser usada.
 - **Página suja (dirty)**: página que foi alterada na memória, mas ainda não foi gravada no disco. Quando uma página suja sai do cache, ela é gravada antes, para não perdermos nada.
 
+### M3 — Árvore B+ (índice)
+
+Sem índice, achar o aluno de `id = 42` exigiria olhar registro por registro. O **índice** é como o sumário de um livro: você vai direto onde a informação está.
+
+A **árvore B+** guarda pares **chave -> (página, slot)**. Para buscar, ela "desce" da raiz até uma folha, lendo um nó por nível:
+
+```text
+            [ 30 ]                  <- raiz (nó interno: só diz por onde descer)
+           /      \
+  [10, 20]  -->  [30, 40]           <- folhas (guardam as chaves de verdade)
+```
+
+- **Nó = página:** cada nó da árvore é uma página de 4096 bytes do arquivo de índice, lida e gravada pelo cache (M2).
+- **Folha:** guarda chaves e a posição de cada registro. As folhas são ligadas em fila, então dá para percorrer tudo em ordem.
+- **Nó interno:** guarda chaves "guia" e os filhos.
+- **Divisão:** quando um nó passa do máximo de chaves, ele se divide em dois e uma chave sobe para o nó de cima. Se a raiz dividir, a árvore ganha um nível.
+- Neste módulo **não há remoção** e uma chave repetida dá erro.
+
+Como o nó é desenhado dentro da página está em `notes.md` e `notes/M3.md`.
+
 ---
 
 ## Estrutura das pastas
@@ -69,17 +89,20 @@ Mini-DB/
 ├── source/              # O código do banco
 │   ├── __init__.py
 │   ├── storage.py       # M1: páginas, arquivo e registros
-│   └── cache.py         # M2: cache de páginas
+│   ├── cache.py         # M2: cache de páginas
+│   └── btree.py         # M3: índice em Árvore B+
 ├── tests/               # Testes automáticos
 │   ├── test_registro.py
 │   ├── test_storage.py
-│   └── test_cache.py
+│   ├── test_cache.py
+│   └── test_btree.py
 ├── notes/               # Anotações de cada módulo
 │   ├── M1.md
-│   └── M2.md
+│   ├── M2.md
+│   └── M3.md
 ├── data/                # Arquivos .db criados pela demonstração
 ├── minidb.py            # Demonstração (é só rodar)
-├── notes.md             # Resposta da questão dos bytes (8208)
+├── notes.md             # Resposta dos bytes (8208) e como o nó fica na página (M3)
 └── README.md            # Este arquivo
 ```
 
@@ -112,7 +135,7 @@ pytest tests -v
 ## Exemplo de uso no código
 
 ```python
-from source import DiskStorage, BufferPool, grava_registro_slot, le_registro_slot
+from source import DiskStorage, BufferPool, BPlusTree, grava_registro_slot, le_registro_slot
 
 # M1: gravar e ler um registro
 disco = DiskStorage("data/meu_banco.db")
@@ -125,6 +148,13 @@ pagina = cache.get_page(0)       # busca a página 0 (do disco ou da memória)
 pagina[0:3] = b"abc"             # altera na memória
 cache.mark_dirty(0)              # avisa que ela foi alterada
 cache.close()                    # grava tudo e fecha o arquivo
+
+# M3: usar o índice (cada índice tem o seu próprio arquivo)
+indice = BPlusTree(BufferPool(DiskStorage("data/meu_indice.db"), capacidade=8))
+indice.inserir(42, 2, 0)         # o aluno 42 está na página 2, slot 0 da tabela
+print(indice.buscar(42))         # (2, 0)
+print(indice.buscar(99))         # None (não existe)
+indice.fecha()
 ```
 
 ---
@@ -140,3 +170,9 @@ cache.close()                    # grava tudo e fecha o arquivo
 | **Little-endian** | Jeito de guardar números em que o byte menos importante vem primeiro |
 | **fsync** | Comando que força o sistema a gravar de verdade no disco |
 | **Cache** | Cópia na memória de dados que estão no disco |
+| **Índice** | Estrutura que ajuda a achar um registro sem varrer a tabela toda |
+| **Chave** | O valor usado para buscar (aqui, o `id` do aluno) |
+| **Nó** | Uma "caixinha" da árvore; aqui, cada nó ocupa uma página |
+| **Folha** | Nó do final da árvore, onde ficam as chaves e as posições dos registros |
+| **Raiz** | Nó do topo da árvore, por onde toda busca começa |
+| **Divisão (split)** | Quando um nó enche demais e é partido em dois |

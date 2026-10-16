@@ -1,20 +1,24 @@
-"""MiniDB - demonstração dos módulos M1 e M2.
+"""MiniDB - demonstração dos módulos M1, M2 e M3.
 
 Para rodar:   python minidb.py
 
 O código do banco fica na pasta source/:
 - source/storage.py -> M1: páginas e arquivo em disco
 - source/cache.py   -> M2: cache de páginas (Buffer Pool)
+- source/btree.py   -> M3: índice em Árvore B+
 """
 
 import os
+import random
 
 from source import (
     PAGE_SIZE,
     HEADER_SIZE,
     RECORD_SIZE,
+    SLOTS_POR_PAGINA,
     DiskStorage,
     BufferPool,
+    BPlusTree,
     calcula_deslocamento,
     grava_registro_slot,
     le_registro_slot,
@@ -136,9 +140,76 @@ def demonstracao_m2():
         print("   [ERRO] A alteração não chegou no disco!")
 
 
+def demonstracao_m3():
+    print("\n" + "=" * 60)
+    print("M3 - Índice em Árvore B+")
+    print("=" * 60)
+
+    caminho_tabela = os.path.join("data", "minidb_demo_m3_tabela.db")
+    caminho_indice = os.path.join("data", "minidb_demo_m3_indice.db")
+    for caminho in (caminho_tabela, caminho_indice):
+        if os.path.exists(caminho):
+            os.remove(caminho)
+
+    # 1. Grava 1200 alunos na tabela (M1). O aluno de id N tem matrícula 2026000 + N.
+    #    Cada registro vai para um (página, slot) e o índice guarda essa posição.
+    total = 1200
+    print(f"1. Gravando {total} alunos na tabela e guardando a posição de cada um no índice...")
+    tabela = DiskStorage(caminho_tabela)
+
+    # O índice usa o seu próprio arquivo, com o seu próprio cache (M2)
+    cache_indice = BufferPool(DiskStorage(caminho_indice), capacidade=8)
+    # max_chaves=10 deixa os nós pequenos, assim a árvore cresce e divide mesmo com poucos dados
+    arvore = BPlusTree(cache_indice, max_chaves=10)
+
+    ids = list(range(1, total + 1))
+    random.Random(1).shuffle(ids)            # insere fora de ordem, como no mundo real
+    for posicao, id_aluno in enumerate(ids):
+        pagina = posicao // SLOTS_POR_PAGINA
+        slot = posicao % SLOTS_POR_PAGINA
+        grava_registro_slot(tabela, pagina, slot, id_aluno, 2026000 + id_aluno)
+        arvore.inserir(id_aluno, pagina, slot)
+
+    print(f"   A tabela ficou com {tabela.n_paginas} páginas.")
+    print(f"   A árvore ficou com altura {arvore.altura()}: toda busca visita só {arvore.altura()} nós.")
+
+    # 2. Equivalente a: SELECT * FROM aluno WHERE id = 842
+    print("\n2. Buscando o aluno de id 842 (sem varrer a tabela):")
+    posicao = arvore.buscar(842)
+    print(f"   O índice diz: página {posicao[0]}, slot {posicao[1]}")
+    id_lido, matricula_lida = le_registro_slot(tabela, posicao[0], posicao[1])
+    print(f"   Lendo só esse slot da tabela: id={id_lido}, matrícula={matricula_lida}")
+    if id_lido == 842 and matricula_lida == 2026842:
+        print("   [OK] Achou o registro certo!")
+    else:
+        print("   [ERRO] O registro lido não é o do id 842!")
+
+    print("\n3. Buscando um id que não existe (5000):")
+    print(f"   Resultado: {arvore.buscar(5000)}  (None = não encontrado)")
+
+    # 3. Confere se TODOS os ids estão no índice, em ordem
+    todas = arvore.listar()
+    ordenado = [chave for chave, _ in todas] == list(range(1, total + 1))
+    print(f"\n4. O índice tem {len(todas)} chaves e elas estão em ordem? {ordenado}")
+
+    # 4. Fecha e abre de novo: o índice precisa continuar valendo
+    print("\n5. Fechando e abrindo o índice de novo (como se o programa reiniciasse)...")
+    arvore.fecha()
+    arvore = BPlusTree(BufferPool(DiskStorage(caminho_indice), capacidade=8))
+    print(f"   Busca do id 842 depois de reabrir: {arvore.buscar(842)}")
+    if arvore.buscar(842) == posicao:
+        print("   [OK] O índice continuou no arquivo!")
+    else:
+        print("   [ERRO] O índice mudou depois de reabrir!")
+
+    arvore.fecha()
+    tabela.fecha()
+
+
 if __name__ == "__main__":
     demonstracao_m1()
     demonstracao_m2()
+    demonstracao_m3()
     print("\n" + "=" * 60)
     print("Demonstrações concluídas!")
     print("=" * 60)

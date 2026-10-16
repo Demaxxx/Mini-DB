@@ -131,6 +131,10 @@ class BufferPool:
         self.flush()
         self.pager.fecha()
 
+    def nova_pagina(self):
+        """Cria uma página nova (só zeros) no fim do arquivo e devolve o número dela."""
+        return self.pager.aloca()
+
     # ------------------------------------------------------------------
     # Informações úteis
     # ------------------------------------------------------------------

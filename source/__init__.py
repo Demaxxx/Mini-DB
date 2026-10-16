@@ -14,3 +14,4 @@ from .storage import (
     le_registro_slot,
 )
 from .cache import BufferPool, PageCache
+from .btree import BPlusTree, MAX_CHAVES
