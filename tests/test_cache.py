@@ -125,4 +125,9 @@ class TestCache(unittest.TestCase):
         with DiskStorage(self.caminho) as outro:
             self.assertEqual(outro.le(0)[0:4], b"fim!")
 
-
+    def test_nova_pagina_cria_pagina_zerada_no_fim(self):
+        cache = BufferPool(self.disco, capacidade=2)
+        numero = cache.nova_pagina()
+        self.assertEqual(numero, 4)                  # já existiam as páginas 0 a 3
+        self.assertEqual(self.disco.n_paginas, 5)
+        self.assertEqual(cache.get_page(numero), bytearray(PAGE_SIZE))

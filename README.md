@@ -13,7 +13,7 @@ Projeto da disciplina de **Banco de Dados II**. A ideia é entender como um banc
 | **M1** | Guarda e lê dados em um arquivo, dividido em páginas de 4096 bytes | Pronto |
 | **M2** | Cache na memória (Buffer Pool) para não ler o disco toda hora | Pronto |
 | **M3** | Índice em Árvore B+: acha um registro pelo id sem ler a tabela inteira | Pronto |
-| M4 | Leitura de comandos SQL e catálogo de tabelas | A fazer |
+| **M4** | Comandos SQL (`CREATE TABLE`, `INSERT`, `SELECT`) e catálogo de tabelas | Pronto |
 | M5 | Execução das consultas | A fazer |
 | M6 | Transações (`BEGIN`, `COMMIT`, `ROLLBACK`) | A fazer |
 | M7 | Recuperação de falhas (log WAL) | A fazer |
@@ -80,6 +80,43 @@ A **árvore B+** guarda pares **chave -> (página, slot)**. Para buscar, ela "de
 
 Como o nó é desenhado dentro da página está em `notes.md` e `notes/M3.md`.
 
+### M4 — SQL: tokenizador, parser e catálogo
+
+Até o M3 o banco só guardava números. Agora ele **entende comandos SQL**:
+
+```sql
+CREATE TABLE aluno (id INT, matricula INT, nome CHAR(20));
+INSERT INTO aluno VALUES (1, 20260001, 'Ana');
+SELECT * FROM aluno;
+```
+
+Para entender um comando, o banco o faz passar por 4 passos, como uma linha de montagem:
+
+```text
+texto -> 1. Tokenizador -> 2. Parser -> 3. Análise semântica -> 4. Execução
+```
+
+1. **Tokenizador:** quebra o texto em peças (tokens): palavras do SQL, nomes, números, textos entre aspas e símbolos. Se faltar uma aspa para fechar, ele avisa.
+2. **Parser:** confere se as peças estão na ordem certa e monta a **árvore sintática** (um objeto com as partes do comando). `SELECT FROM` sem nada no meio, por exemplo, é recusado aqui.
+3. **Análise semântica:** confere se o comando faz sentido: a tabela existe? a coluna existe? o valor tem o tipo certo? Quem responde é o **catálogo**.
+4. **Execução:** faz o que o comando pede (um `if` para cada tipo de comando).
+
+O **catálogo** é a lista de tabelas. Fica **na página 1 do arquivo** e é relido toda vez que o arquivo é aberto, por isso as tabelas continuam lá quando outro processo abre o banco. Uma tabela que não existe é recusada **antes** de tocar nos dados.
+
+```text
+Arquivo do banco:  | Página 0           | Página 1 | Página 2, 3, ... |
+                     cabeçalho do         catálogo   dados das tabelas
+                     arquivo (MDB1)
+```
+
+- Tipos de coluna: `INT` (4 bytes) e `CHAR(n)` (texto de até n bytes).
+- `SELECT *` aceita um `WHERE` simples, como `WHERE id = 2` (operadores `=`, `<>`, `<`, `<=`, `>`, `>=`).
+- Nomes e palavras do SQL não diferenciam maiúsculas de minúsculas.
+- Erros aparecem como `ERRO: ...` e o programa continua com o próximo comando.
+- Por enquanto o `WHERE` lê a tabela toda. Usar o índice B+ (M3) para ele é assunto do M5.
+
+Como o catálogo e as linhas são desenhados nas páginas está em `notes.md` e `notes/M4.md`.
+
 ---
 
 ## Estrutura das pastas
@@ -90,19 +127,33 @@ Mini-DB/
 │   ├── __init__.py
 │   ├── storage.py       # M1: páginas, arquivo e registros
 │   ├── cache.py         # M2: cache de páginas
-│   └── btree.py         # M3: índice em Árvore B+
+│   ├── btree.py         # M3: índice em Árvore B+
+│   ├── erros.py         # M4: o erro usado nos comandos SQL
+│   ├── tokenizador.py   # M4: quebra o texto em peças (tokens)
+│   ├── parser.py        # M4: confere a ordem e monta a árvore sintática
+│   ├── catalogo.py      # M4: lista de tabelas (página 1 do arquivo)
+│   ├── semantica.py     # M4: confere se o comando faz sentido
+│   ├── tabela.py        # M4: grava e lê as linhas nas páginas de dados
+│   └── executor.py      # M4: junta tudo e roda os comandos
 ├── tests/               # Testes automáticos
 │   ├── test_registro.py
 │   ├── test_storage.py
 │   ├── test_cache.py
-│   └── test_btree.py
+│   ├── test_btree.py
+│   ├── test_tokenizador.py
+│   ├── test_parser.py
+│   ├── test_executor.py
+│   └── test_cli.py
 ├── notes/               # Anotações de cada módulo
 │   ├── M1.md
 │   ├── M2.md
-│   └── M3.md
+│   ├── M3.md
+│   └── M4.md
 ├── data/                # Arquivos .db criados pela demonstração
-├── minidb.py            # Demonstração (é só rodar)
-├── notes.md             # Resposta dos bytes (8208) e como o nó fica na página (M3)
+├── minidb.py            # Programa que roda comandos SQL no arquivo do banco
+├── demo.py              # Demonstração dos módulos M1 a M4 (é só rodar)
+├── consultas.sql        # Exemplo de comandos SQL
+├── notes.md             # Respostas dos módulos (bytes, nó da árvore, catálogo)
 └── README.md            # Este arquivo
 ```
 
@@ -112,10 +163,40 @@ Mini-DB/
 
 Precisa do **Python 3.10 ou mais novo**. Abra o terminal dentro da pasta `Mini-DB`.
 
-**Demonstração** (mostra tudo funcionando, passo a passo):
+**Usar o banco com comandos SQL** (M4): crie um arquivo de texto com os comandos (o `consultas.sql` já é um exemplo) e rode:
 
 ```bash
-python minidb.py
+python minidb.py dados.db consultas.sql
+```
+
+Resultado:
+
+```text
+OK
+OK 1
+OK 1
+1|20260001|Ana
+2|20260002|Bruno
+(2 linhas)
+2|20260002|Bruno
+(1 linha)
+```
+
+Rode de novo só com um `SELECT` e as linhas continuam lá, porque estão gravadas no `dados.db`.
+
+Outros jeitos de dar os comandos:
+
+```bash
+python minidb.py dados.db < consultas.sql    # cmd (Windows), Linux e Mac. No PowerShell o "<" não funciona
+python minidb.py dados.db                    # modo interativo: digite os comandos (Ctrl+Z e Enter no Windows, ou Ctrl+D, para sair)
+```
+
+Se o arquivo `dados.db` não existe, ele é criado.
+
+**Demonstração** (mostra os módulos M1 a M4 funcionando, passo a passo):
+
+```bash
+python demo.py
 ```
 
 **Testes** (conferem se tudo continua funcionando):
@@ -155,6 +236,14 @@ indice.inserir(42, 2, 0)         # o aluno 42 está na página 2, slot 0 da tabe
 print(indice.buscar(42))         # (2, 0)
 print(indice.buscar(99))         # None (não existe)
 indice.fecha()
+
+# M4: rodar comandos SQL
+from source import MiniDB
+
+with MiniDB("data/meu_banco_sql.db") as banco:
+    banco.executa("CREATE TABLE aluno (id INT, matricula INT, nome CHAR(20));")
+    banco.executa("INSERT INTO aluno VALUES (1, 20260001, 'Ana');")
+    print(banco.executa("SELECT * FROM aluno;"))    # ['1|20260001|Ana', '(1 linha)']  (num arquivo novo)
 ```
 
 ---
@@ -176,3 +265,10 @@ indice.fecha()
 | **Folha** | Nó do final da árvore, onde ficam as chaves e as posições dos registros |
 | **Raiz** | Nó do topo da árvore, por onde toda busca começa |
 | **Divisão (split)** | Quando um nó enche demais e é partido em dois |
+| **SQL** | Linguagem para pedir coisas ao banco (`CREATE TABLE`, `INSERT`, `SELECT`) |
+| **Token** | Uma peça do comando: palavra, nome, número, texto ou símbolo |
+| **Tokenizador** | Quem quebra o texto do comando em tokens |
+| **Parser** | Quem confere se os tokens estão na ordem certa |
+| **Árvore sintática** | Objeto que guarda as partes do comando já separadas |
+| **Análise semântica** | Conferir se o comando faz sentido (tabela, coluna e tipos corretos) |
+| **Catálogo** | Lista de tabelas do banco (nomes, colunas e onde ficam os dados) |

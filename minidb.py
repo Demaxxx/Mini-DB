@@ -1,215 +1,83 @@
-"""MiniDB - demonstração dos módulos M1, M2 e M3.
+"""MiniDB - programa de linha de comando.
 
-Para rodar:   python minidb.py
+Lê comandos SQL (CREATE TABLE, INSERT, SELECT) e roda no arquivo do banco.
 
-O código do banco fica na pasta source/:
-- source/storage.py -> M1: páginas e arquivo em disco
-- source/cache.py   -> M2: cache de páginas (Buffer Pool)
-- source/btree.py   -> M3: índice em Árvore B+
+Jeitos de usar:
+
+    python minidb.py dados.db                       -> modo interativo (digite os comandos; ^Z/^D sai)
+    python minidb.py dados.db < consultas.sql       -> lê os comandos de um arquivo (cmd, Linux, Mac)
+    python minidb.py dados.db consultas.sql         -> o mesmo, funciona em qualquer terminal
+
+Se o arquivo do banco não existe, ele é criado. As tabelas e linhas ficam
+gravadas nele: outro processo que abrir o mesmo arquivo vê tudo de volta.
+
+(As demonstrações dos módulos M1 a M4 estão em demo.py.)
 """
 
-import os
-import random
+import sys
 
-from source import (
-    PAGE_SIZE,
-    HEADER_SIZE,
-    RECORD_SIZE,
-    SLOTS_POR_PAGINA,
-    DiskStorage,
-    BufferPool,
-    BPlusTree,
-    calcula_deslocamento,
-    grava_registro_slot,
-    le_registro_slot,
-)
+from source import MiniDB, divide_em_comandos
 
 
-def mostra_hexadecimal(caminho, inicio=8192, quantidade=32):
-    """Mostra os bytes do arquivo em hexadecimal (como um editor hex faria)."""
-    print(f"\n--- Bytes de {caminho} (do byte {inicio} ao {inicio + quantidade}) ---")
-    with open(caminho, "rb") as arquivo:
-        arquivo.seek(inicio)
-        dados = arquivo.read(quantidade)
-
-    # Mostra 16 bytes por linha
-    for i in range(0, len(dados), 16):
-        linha = dados[i:i + 16]
-        hexa = " ".join(f"{b:02x}" for b in linha)
-        texto = "".join(chr(b) if 32 <= b < 127 else "." for b in linha)
-        print(f"{inicio + i:08x}  {hexa:<48}  |{texto}|")
+def mostra(linhas):
+    for linha in linhas:
+        print(linha)
 
 
-def demonstracao_m1():
-    print("=" * 60)
-    print("M1 - Armazenamento em disco (páginas)")
-    print("=" * 60)
+def le_e_executa(banco, entrada, interativo):
+    """Lê a entrada linha por linha e roda cada comando assim que ele termina em ';'."""
+    pendente = ""        # texto lido que ainda não formou um comando completo
 
-    caminho = os.path.join("data", "minidb_demo_m1.db")
-    if os.path.exists(caminho):
-        os.remove(caminho)          # começa sempre do zero
+    while True:
+        if interativo:
+            print("minidb> " if not pendente.strip() else "    ...> ", end="", flush=True)
 
-    print(f"1. Criando o arquivo '{caminho}'...")
-    disco = DiskStorage(caminho)
-    print(f"   Páginas no começo: {disco.n_paginas}")
+        linha = entrada.readline()
+        if linha == "":                  # acabou a entrada (arquivo terminou ou ^D)
+            break
 
-    print("   Criando páginas até chegar na página 2...")
-    while disco.n_paginas <= 2:
-        numero = disco.aloca()
-        print(f"   -> Página {numero} criada (4096 bytes zerados)")
+        pendente += linha
+        completos, pendente = divide_em_comandos(pendente)
+        for comando in completos:
+            mostra(banco.executa(comando))
 
-    id_aluno = 42
-    matricula = 2026100
-    print(f"\n2. Gravando no slot 0 da página 2: id={id_aluno}, matrícula={matricula}")
-    grava_registro_slot(disco, 2, 0, id_aluno, matricula)
-
-    offset = calcula_deslocamento(2, 0)
-    print(f"   Posição no arquivo: 2 * {PAGE_SIZE} + {HEADER_SIZE} + 0 * {RECORD_SIZE} = {offset}")
-
-    print("\n3. Fechando e abrindo o arquivo de novo (como se o programa reiniciasse)...")
-    disco.fecha()
-    disco = DiskStorage(caminho)
-
-    id_lido, matricula_lida = le_registro_slot(disco, 2, 0)
-    print(f"   Lido do disco: id={id_lido}, matrícula={matricula_lida}")
-
-    if id_lido == id_aluno and matricula_lida == matricula:
-        print("   [OK] Os dados continuaram no arquivo!")
-    else:
-        print("   [ERRO] Os dados lidos são diferentes dos gravados!")
-
-    mostra_hexadecimal(caminho)
-    disco.fecha()
+    # Sobrou um comando sem ";" no final? Roda mesmo assim.
+    if pendente.strip():
+        mostra(banco.executa(pendente))
 
 
-def demonstracao_m2():
-    print("\n" + "=" * 60)
-    print("M2 - Cache de páginas (Buffer Pool com LRU)")
-    print("=" * 60)
+def main(argumentos):
+    if len(argumentos) not in (2, 3):
+        print("Uso: python minidb.py ARQUIVO_DO_BANCO [ARQUIVO_COM_COMANDOS.sql]")
+        return 2
 
-    caminho = os.path.join("data", "minidb_demo_m2.db")
-    if os.path.exists(caminho):
-        os.remove(caminho)
+    # Não deixa o programa "quebrar" se algum símbolo não existir na tela do terminal
+    sys.stdout.reconfigure(errors="replace")
 
-    disco = DiskStorage(caminho)
-    for _ in range(3):
-        disco.aloca()               # 3 páginas: 0, 1 e 2
+    try:
+        banco = MiniDB(argumentos[1])
+    except (ValueError, OSError) as erro:
+        print(f"ERRO: {erro}", file=sys.stderr)
+        return 1
 
-    print("1. Criando um cache que guarda no máximo 2 páginas")
-    cache = BufferPool(disco, capacidade=2)
+    try:
+        if len(argumentos) == 3:
+            # Comandos vindos de um arquivo .sql (lido em UTF-8)
+            with open(argumentos[2], encoding="utf-8-sig") as arquivo:
+                le_e_executa(banco, arquivo, interativo=False)
+        else:
+            interativo = sys.stdin.isatty()
+            if not interativo:
+                sys.stdin.reconfigure(encoding="utf-8-sig")   # entrada redirecionada: UTF-8
+            le_e_executa(banco, sys.stdin, interativo)
+    except OSError as erro:
+        print(f"ERRO: {erro}", file=sys.stderr)
+        return 1
+    finally:
+        banco.fecha()            # sempre grava tudo no disco ao sair
 
-    print("\n2. Pedindo a página 0 pela primeira vez:")
-    cache.get_page(0)
-    print(f"   misses={cache.misses}, hits={cache.hits}  (veio do disco: miss)")
-
-    print("\n3. Pedindo a página 0 de novo:")
-    cache.get_page(0)
-    print(f"   misses={cache.misses}, hits={cache.hits}  (já estava na memória: hit)")
-
-    print("\n4. Alterando a página 0 na memória...")
-    pagina0 = cache.get_page(0)
-    pagina0[:8] = b"DEMO_M2!"
-    cache.mark_dirty(0)
-    print(f"   Páginas sujas: {cache.dirty_pages}")
-
-    print("\n5. Pedindo a página 1:")
-    cache.get_page(1)
-    print(f"   Páginas no cache: {cache.ordem}  (a mais antiga vem primeiro)")
-
-    print("\n6. Usando a página 0 de novo (ela vira a mais recente):")
-    cache.get_page(0)
-    print(f"   Ordem de uso: {cache.ordem}")
-
-    print("\n7. Pedindo a página 2 (cache cheio! sai a menos usada: a página 1):")
-    cache.get_page(2)
-    print(f"   Páginas no cache: {cache.ordem}")
-    print(f"   A página 1 está no cache? {cache.contains(1)} (deve ser False)")
-    print(f"   A página 0 está no cache? {cache.contains(0)} (deve ser True)")
-
-    print(f"\n8. Taxa de acerto: {cache.hit_ratio:.0%}")
-
-    print("\n9. Fechando o cache (grava as páginas sujas no disco)...")
-    cache.close()
-
-    # Confere se a alteração da página 0 realmente foi para o arquivo
-    with open(caminho, "rb") as arquivo:
-        primeiros_bytes = arquivo.read(8)
-    if primeiros_bytes == b"DEMO_M2!":
-        print("   [OK] A alteração da página 0 foi gravada no disco!")
-    else:
-        print("   [ERRO] A alteração não chegou no disco!")
-
-
-def demonstracao_m3():
-    print("\n" + "=" * 60)
-    print("M3 - Índice em Árvore B+")
-    print("=" * 60)
-
-    caminho_tabela = os.path.join("data", "minidb_demo_m3_tabela.db")
-    caminho_indice = os.path.join("data", "minidb_demo_m3_indice.db")
-    for caminho in (caminho_tabela, caminho_indice):
-        if os.path.exists(caminho):
-            os.remove(caminho)
-
-    # 1. Grava 1200 alunos na tabela (M1). O aluno de id N tem matrícula 2026000 + N.
-    #    Cada registro vai para um (página, slot) e o índice guarda essa posição.
-    total = 1200
-    print(f"1. Gravando {total} alunos na tabela e guardando a posição de cada um no índice...")
-    tabela = DiskStorage(caminho_tabela)
-
-    # O índice usa o seu próprio arquivo, com o seu próprio cache (M2)
-    cache_indice = BufferPool(DiskStorage(caminho_indice), capacidade=8)
-    # max_chaves=10 deixa os nós pequenos, assim a árvore cresce e divide mesmo com poucos dados
-    arvore = BPlusTree(cache_indice, max_chaves=10)
-
-    ids = list(range(1, total + 1))
-    random.Random(1).shuffle(ids)            # insere fora de ordem, como no mundo real
-    for posicao, id_aluno in enumerate(ids):
-        pagina = posicao // SLOTS_POR_PAGINA
-        slot = posicao % SLOTS_POR_PAGINA
-        grava_registro_slot(tabela, pagina, slot, id_aluno, 2026000 + id_aluno)
-        arvore.inserir(id_aluno, pagina, slot)
-
-    print(f"   A tabela ficou com {tabela.n_paginas} páginas.")
-    print(f"   A árvore ficou com altura {arvore.altura()}: toda busca visita só {arvore.altura()} nós.")
-
-    # 2. Equivalente a: SELECT * FROM aluno WHERE id = 842
-    print("\n2. Buscando o aluno de id 842 (sem varrer a tabela):")
-    posicao = arvore.buscar(842)
-    print(f"   O índice diz: página {posicao[0]}, slot {posicao[1]}")
-    id_lido, matricula_lida = le_registro_slot(tabela, posicao[0], posicao[1])
-    print(f"   Lendo só esse slot da tabela: id={id_lido}, matrícula={matricula_lida}")
-    if id_lido == 842 and matricula_lida == 2026842:
-        print("   [OK] Achou o registro certo!")
-    else:
-        print("   [ERRO] O registro lido não é o do id 842!")
-
-    print("\n3. Buscando um id que não existe (5000):")
-    print(f"   Resultado: {arvore.buscar(5000)}  (None = não encontrado)")
-
-    # 3. Confere se TODOS os ids estão no índice, em ordem
-    todas = arvore.listar()
-    ordenado = [chave for chave, _ in todas] == list(range(1, total + 1))
-    print(f"\n4. O índice tem {len(todas)} chaves e elas estão em ordem? {ordenado}")
-
-    # 4. Fecha e abre de novo: o índice precisa continuar valendo
-    print("\n5. Fechando e abrindo o índice de novo (como se o programa reiniciasse)...")
-    arvore.fecha()
-    arvore = BPlusTree(BufferPool(DiskStorage(caminho_indice), capacidade=8))
-    print(f"   Busca do id 842 depois de reabrir: {arvore.buscar(842)}")
-    if arvore.buscar(842) == posicao:
-        print("   [OK] O índice continuou no arquivo!")
-    else:
-        print("   [ERRO] O índice mudou depois de reabrir!")
-
-    arvore.fecha()
-    tabela.fecha()
+    return 0
 
 
 if __name__ == "__main__":
-    demonstracao_m1()
-    demonstracao_m2()
-    demonstracao_m3()
-    print("\n" + "=" * 60)
-    print("Demonstrações concluídas!")
-    print("=" * 60)
+    sys.exit(main(sys.argv))

@@ -1,4 +1,4 @@
-# Anotações — MiniDB
+ Anotações — MiniDB
 
 ## Pergunta (M1)
 
@@ -48,7 +48,7 @@ Byte do arquivo:  8192          8208        8216        8224           12287
 - Gravei o registro `id = 42` e `matrícula = 2026100` no slot 0 da página 2.
 - Fechei o arquivo e abri de novo (como se o programa tivesse reiniciado).
 - Li os bytes 8208 a 8215 e o resultado foi o mesmo registro. Funcionou.
-- Dá para ver isso rodando `python minidb.py`: ele mostra os bytes em hexadecimal.
+- Dá para ver isso rodando `python demo.py`: ele mostra os bytes em hexadecimal.
 
 ## M2 — Cache, em resumo
 
@@ -72,7 +72,20 @@ Mais detalhes em `notes/M1.md` e `notes/M2.md`.
 - **Busca:** desce da raiz até a folha, um nó por nível (`buscar`).
 - **Inserção:** coloca na folha certa. Se o nó passa do máximo de chaves, ele **divide**: a metade da direita vai para uma página nova e uma chave sobe para o nó de cima. Se a raiz dividir, nasce uma raiz nova e a árvore ganha um nível. Na folha a chave sobe **copiada**; no nó interno ela sobe **de vez**.
 - Chave repetida dá erro. Não existe remoção neste módulo.
-- Teste na demonstração (`python minidb.py`): 1200 alunos gravados na tabela e indexados; a busca do id 842 volta `(página 0, slot 391)`, e o registro lido nesse lugar é mesmo o do id 842. Depois de fechar e abrir o índice de novo, a busca continua dando o mesmo resultado.
+- Teste na demonstração (`python demo.py`): 1200 alunos gravados na tabela e indexados; a busca do id 842 volta `(página 0, slot 391)`, e o registro lido nesse lugar é mesmo o do id 842. Depois de fechar e abrir o índice de novo, a busca continua dando o mesmo resultado.
 
 Mais detalhes em `notes/M3.md`.
 
+## M4 — SQL, em resumo
+
+- O banco agora entende `CREATE TABLE`, `INSERT` e `SELECT *` (com `WHERE`). O caminho de um comando tem 4 passos: **tokenizador** (quebra o texto em peças), **parser** (confere a ordem e monta a árvore sintática), **análise semântica** (a tabela e as colunas existem? o tipo bate?) e **execução** (um `if` por comando).
+- O **catálogo** (lista de tabelas) fica **na página 1** do arquivo e é relido ao abrir. Uma tabela que não existe é recusada **antes** de tocar nos dados.
+- **Como o arquivo é organizado:** página 0 = cabeçalho (assinatura `MDB1`, tamanho da página, versão); página 1 = catálogo; página 2 em diante = dados das tabelas.
+- **Catálogo (página 1):** a quantidade de tabelas e uma ficha de tamanho fixo por tabela: nome (32 bytes), quantidade de colunas, primeira página de dados e até 8 colunas (nome, tipo e tamanho). Cabem 13 tabelas.
+- **Linhas:** cada tabela é uma fila de páginas ligadas. A linha tem tamanho fixo: `INT` ocupa 4 bytes e `CHAR(n)` ocupa n bytes (texto em UTF-8 com zeros no final). Na tabela `aluno (id INT, matricula INT, nome CHAR(20))` cada linha tem 28 bytes e cabem 145 por página.
+- O `;` não é obrigatório no último comando. Nomes e palavras reservadas não diferenciam maiúsculas de minúsculas. Erros mostram a mensagem e o programa segue para o próximo comando.
+- Cada `CREATE` e `INSERT` já grava no disco, então os dados estão no arquivo quando outro processo abre o banco.
+- Teste da meta do M4 (`python minidb.py dados.db consultas.sql`): o `CREATE` e os dois `INSERT` respondem `OK`, `OK 1` e `OK 1`; em outro processo, o `SELECT` devolve `1|20260001|Ana`, `2|20260002|Bruno` e `(2 linhas)`.
+- O `WHERE` filtra lendo a tabela toda. Usar o índice B+ nele fica para o M5.
+
+Mais detalhes em `notes/M4.md`.
