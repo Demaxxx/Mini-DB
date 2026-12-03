@@ -1,4 +1,4 @@
-"""MiniDB - demonstração dos módulos M1, M2, M3 e M4.
+"""MiniDB - demonstração dos módulos M1, M2, M3 e M4 e da remoção/atualização.
 
 Para rodar:   python demo.py
 
@@ -29,6 +29,7 @@ from source import (
     tokeniza,
     parseia,
 )
+from source.tabela import DESLOCAMENTO_INT
 
 
 def mostra_hexadecimal(caminho, inicio=8192, quantidade=32):
@@ -261,11 +262,95 @@ def demonstracao_m4():
         print("   [ERRO] Os dados mudaram depois de reabrir!")
 
 
+def mostra_arvore(arvore):
+    """Desenha a árvore nível por nível (a raiz em cima, as folhas embaixo)."""
+    nivel = [arvore.raiz]
+    while nivel:
+        textos = []
+        proximo_nivel = []
+        for pagina in nivel:
+            no = arvore._le_no(pagina)
+            # A chave do índice é o id somado a 2^31 (para aceitar negativos): aqui voltamos ao id
+            textos.append(str([chave - DESLOCAMENTO_INT for chave in no.chaves]))
+            if not no.eh_folha:
+                proximo_nivel += no.filhos
+        print("      " + "   ".join(textos))
+        nivel = proximo_nivel
+
+
+def demonstracao_remocao():
+    print("\n" + "=" * 60)
+    print("Extra - DELETE, UPDATE e remoção na árvore B+")
+    print("=" * 60)
+
+    caminho = os.path.join("data", "minidb_demo_remocao.db")
+    if os.path.exists(caminho):
+        os.remove(caminho)
+
+    # Nós pequenos (no máximo 4 chaves) para a árvore dividir e fundir com poucas linhas
+    banco = MiniDB(caminho, max_chaves_indice=4)
+    banco.executa("CREATE TABLE aluno (id INT, nome CHAR(10));")
+    for id_aluno in range(10, 130, 10):
+        banco.executa(f"INSERT INTO aluno VALUES ({id_aluno}, 'a{id_aluno}');")
+
+    arvore = banco.catalogo.busca("aluno").arvore
+    print("1. Tabela aluno com 12 linhas (id 10, 20, ..., 120). O índice (árvore B+) ficou assim:")
+    mostra_arvore(arvore)
+    print(f"   Cada nó tem no máximo {arvore.max_chaves} chaves e, fora a raiz, no mínimo {arvore.min_chaves}.")
+
+    print("\n2. UPDATE: mudando o nome (a linha continua no mesmo lugar, o índice não muda):")
+    print("   minidb> UPDATE aluno SET nome = 'Ana' WHERE id = 30;")
+    resultado = banco.executa("UPDATE aluno SET nome = 'Ana' WHERE id = 30;")
+    print(f"   {resultado[0]}")
+    print(f"   SELECT ... WHERE id = 30: {banco.executa('SELECT * FROM aluno WHERE id = 30;')[0]}")
+
+    print("\n3. UPDATE da chave: o id 120 vira 125 (sai uma chave do índice e entra outra):")
+    print(f"   {banco.executa('UPDATE aluno SET id = 125 WHERE id = 120;')[0]}")
+    print(f"   Depois: id 120 -> {banco.executa('SELECT * FROM aluno WHERE id = 120;')[0]}"
+          f" | id 125 -> {banco.executa('SELECT * FROM aluno WHERE id = 125;')[0]}")
+    print(f"   Chave repetida: {banco.executa('UPDATE aluno SET id = 100 WHERE id = 125;')[0]}")
+    banco.executa("UPDATE aluno SET id = 120 WHERE id = 125;")        # volta ao normal
+
+    passos = [
+        ("DELETE FROM aluno WHERE id = 80;",
+         "o nó [70, 80] ficou com 1 chave: o vizinho da direita tinha de sobra e emprestou uma"),
+        ("DELETE FROM aluno WHERE id = 70;",
+         "de novo: o nó ficou pequeno e pegou outra chave emprestada"),
+        ("DELETE FROM aluno WHERE id <= 60;",
+         "agora os vizinhos estão no mínimo: não dá para emprestar, então os nós se fundem"),
+        ("DELETE FROM aluno WHERE id >= 110;",
+         "outra fusão: a raiz fica sem chaves e a árvore perde um nível"),
+    ]
+    for numero, (comando, explicacao) in enumerate(passos, start=4):
+        redistribuicoes = arvore.redistribuicoes
+        fusoes = arvore.fusoes
+        print(f"\n{numero}. minidb> {comando}")
+        print(f"   {banco.executa(comando)[0]}  -> {explicacao}")
+        print(f"   Redistribuições: {arvore.redistribuicoes - redistribuicoes}, "
+              f"fusões: {arvore.fusoes - fusoes}, altura da árvore: {arvore.altura()}")
+        mostra_arvore(arvore)
+
+    print(f"\n8. Páginas que sobraram dos nós fundidos (livres para reaproveitar): {len(arvore.livres)}")
+    print(f"   O que restou na tabela: {banco.executa('SELECT * FROM aluno;')}")
+
+    print("\n9. Fechando e abrindo o banco de novo:")
+    banco.fecha()
+    banco = MiniDB(caminho)
+    saida = banco.executa("SELECT * FROM aluno;")
+    print(f"   {saida}")
+    if saida == ["90|a90", "100|a100", "(2 linhas)"]:
+        print("   [OK] As remoções e o índice continuaram no arquivo!")
+    else:
+        print("   [ERRO] Os dados mudaram depois de reabrir!")
+    banco.fecha()
+
+
 if __name__ == "__main__":
     demonstracao_m1()
     demonstracao_m2()
     demonstracao_m3()
     demonstracao_m4()
+    demonstracao_remocao()
     print("\n" + "=" * 60)
     print("Demonstrações concluídas!")
     print("=" * 60)

@@ -1,6 +1,6 @@
 # MiniDB — um banco de dados feito do zero em Python 
 
-## Discentes Edimax Bastos e Emanoel Neto
+## Discente Edimax Bastos 
 
 Projeto da disciplina de **Banco de Dados II**. A ideia é entender como um banco de dados funciona "por dentro", construindo um pedacinho de cada vez.
 
@@ -17,6 +17,7 @@ Projeto da disciplina de **Banco de Dados II**. A ideia é entender como um banc
 | M5 | Execução das consultas | A fazer |
 | M6 | Transações (`BEGIN`, `COMMIT`, `ROLLBACK`) | A fazer |
 | M7 | Recuperação de falhas (log WAL) | A fazer |
+| **Extra** | Remoção e atualização: `DELETE` e `UPDATE`, com fusão e redistribuição na árvore B+ | Pronto |
 
 ---
 
@@ -76,7 +77,7 @@ A **árvore B+** guarda pares **chave -> (página, slot)**. Para buscar, ela "de
 - **Folha:** guarda chaves e a posição de cada registro. As folhas são ligadas em fila, então dá para percorrer tudo em ordem.
 - **Nó interno:** guarda chaves "guia" e os filhos.
 - **Divisão:** quando um nó passa do máximo de chaves, ele se divide em dois e uma chave sobe para o nó de cima. Se a raiz dividir, a árvore ganha um nível.
-- Neste módulo **não há remoção** e uma chave repetida dá erro.
+- No M3 **não havia remoção** (ela veio depois, veja o "Extra" abaixo) e uma chave repetida dá erro.
 
 Como o nó é desenhado dentro da página está em `notes.md` e `notes/M3.md`.
 
@@ -113,9 +114,43 @@ Arquivo do banco:  | Página 0           | Página 1 | Página 2, 3, ... |
 - `SELECT *` aceita um `WHERE` simples, como `WHERE id = 2` (operadores `=`, `<>`, `<`, `<=`, `>`, `>=`).
 - Nomes e palavras do SQL não diferenciam maiúsculas de minúsculas.
 - Erros aparecem como `ERRO: ...` e o programa continua com o próximo comando.
-- Por enquanto o `WHERE` lê a tabela toda. Usar o índice B+ (M3) para ele é assunto do M5.
+- O `WHERE` lê a tabela toda, exceto `WHERE primeira_coluna = valor`, que usa o índice B+ (veja o "Extra" abaixo).
 
 Como o catálogo e as linhas são desenhados nas páginas está em `notes.md` e `notes/M4.md`.
+
+### Extra — DELETE, UPDATE e remoção na árvore B+
+
+Além de guardar e ler, o banco agora **apaga** e **muda** linhas:
+
+```sql
+UPDATE aluno SET nome = 'Ana Maria' WHERE id = 1;
+DELETE FROM aluno WHERE id = 3;
+```
+
+A resposta é `OK n`, com `n` sendo a quantidade de linhas afetadas.
+
+O mais importante: para o `DELETE` fazer a **árvore B+ (M3)** trabalhar, as tabelas passaram a ter **índice**. Se a primeira coluna da tabela é `INT`, o banco cria uma árvore B+ que guarda `valor -> (página, slot)`. Por isso essa coluna não pode se repetir, e `WHERE primeira_coluna = valor` acha a linha descendo pela árvore, sem ler a tabela toda.
+
+Quando uma chave sai da árvore, um nó pode ficar com chaves de menos (abaixo da metade do máximo). A árvore se conserta de dois jeitos:
+
+- **Redistribuição:** o nó pequeno **pega emprestada** uma chave de um nó vizinho que tem de sobra.
+- **Fusão:** se os vizinhos também estão no mínimo, dois nós **viram um só**. Isso tira uma chave do nó de cima, e o conserto pode subir até a raiz (a árvore perde um nível).
+
+```text
+Antes:   [30]               Remove 10 (redistribuição):    [40]
+        /    \                                            /    \
+  [10,20]  [30,40,50]                                [20,30]  [40,50]
+
+Antes:   [30]               Remove 50 e 40 (fusão):        [10,20,30]
+        /    \                                             (a árvore voltou a ter só a raiz)
+  [10,20]  [30,40,50]
+```
+
+- `UPDATE` em coluna comum só troca o valor na linha. Na coluna do índice, ele tira a chave antiga e coloca a nova.
+- Apagar uma linha só **marca o slot como apagado**; o espaço é reaproveitado pelos próximos `INSERT`.
+- O formato do arquivo mudou (versão 2): um `.db` criado no M4 é recusado com uma mensagem pedindo para criar um novo.
+
+Os desenhos de cada caso (empréstimo e fusão em folhas e em nós internos) estão em `notes/DELETE_UPDATE.md`.
 
 ---
 
@@ -130,10 +165,10 @@ Mini-DB/
 │   ├── btree.py         # M3: índice em Árvore B+
 │   ├── erros.py         # M4: o erro usado nos comandos SQL
 │   ├── tokenizador.py   # M4: quebra o texto em peças (tokens)
-│   ├── parser.py        # M4: confere a ordem e monta a árvore sintática
+│   ├── parser.py        # M4: confere a ordem e monta a árvore sintática (inclui UPDATE e DELETE)
 │   ├── catalogo.py      # M4: lista de tabelas (página 1 do arquivo)
 │   ├── semantica.py     # M4: confere se o comando faz sentido
-│   ├── tabela.py        # M4: grava e lê as linhas nas páginas de dados
+│   ├── tabela.py        # M4: grava, lê, atualiza e apaga linhas nas páginas de dados
 │   └── executor.py      # M4: junta tudo e roda os comandos
 ├── tests/               # Testes automáticos
 │   ├── test_registro.py
@@ -143,16 +178,19 @@ Mini-DB/
 │   ├── test_tokenizador.py
 │   ├── test_parser.py
 │   ├── test_executor.py
+│   ├── test_delete_update.py
 │   └── test_cli.py
 ├── notes/               # Anotações de cada módulo
 │   ├── M1.md
 │   ├── M2.md
 │   ├── M3.md
-│   └── M4.md
+│   ├── M4.md
+│   └── DELETE_UPDATE.md
 ├── data/                # Arquivos .db criados pela demonstração
 ├── minidb.py            # Programa que roda comandos SQL no arquivo do banco
 ├── demo.py              # Demonstração dos módulos M1 a M4 (é só rodar)
-├── consultas.sql        # Exemplo de comandos SQL
+├── consultas.sql        # Exemplo de comandos SQL (CREATE, INSERT, SELECT)
+├── delete_update.sql    # Exemplo de UPDATE e DELETE
 ├── notes.md             # Respostas dos módulos (bytes, nó da árvore, catálogo)
 └── README.md            # Este arquivo
 ```
@@ -183,6 +221,12 @@ OK 1
 ```
 
 Rode de novo só com um `SELECT` e as linhas continuam lá, porque estão gravadas no `dados.db`.
+
+Para ver `UPDATE` e `DELETE`, use outro arquivo de banco (o `dados.db` acima já tem a tabela `aluno`):
+
+```bash
+python minidb.py outro.db delete_update.sql
+```
 
 Outros jeitos de dar os comandos:
 
@@ -272,3 +316,7 @@ with MiniDB("data/meu_banco_sql.db") as banco:
 | **Árvore sintática** | Objeto que guarda as partes do comando já separadas |
 | **Análise semântica** | Conferir se o comando faz sentido (tabela, coluna e tipos corretos) |
 | **Catálogo** | Lista de tabelas do banco (nomes, colunas e onde ficam os dados) |
+| **Underflow** | Quando um nó da árvore fica com chaves de menos depois de uma remoção |
+| **Redistribuição** | O nó pequeno pega uma chave emprestada de um vizinho que tem de sobra |
+| **Fusão (merge)** | Dois nós vizinhos viram um só (quando nenhum tem chave de sobra) |
+| **Slot apagado** | Espaço de uma linha apagada na página, marcado para ser reaproveitado |

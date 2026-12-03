@@ -6,6 +6,8 @@ seguindo a "gramática" dos três comandos que o MiniDB entende:
     CREATE TABLE nome ( coluna tipo , coluna tipo , ... )
     INSERT INTO nome VALUES ( valor , valor , ... )
     SELECT * FROM nome [ WHERE coluna operador valor ]
+    DELETE FROM nome [ WHERE coluna operador valor ]
+    UPDATE nome SET coluna = valor [ , coluna = valor ... ] [ WHERE coluna operador valor ]
 
 (o ";" no final é opcional no fim do texto)
 
@@ -15,6 +17,8 @@ o que o comando quer fazer, já separado em partes:
     CriaTabela(nome, colunas)
     Insere(tabela, valores)
     Seleciona(tabela, onde)         # onde é uma Condicao ou None
+    Deleta(tabela, onde)
+    Atualiza(tabela, atribuicoes, onde)
 """
 
 from .erros import ErroSQL
@@ -65,6 +69,36 @@ class Seleciona:
 
     def __repr__(self):
         return f"Seleciona({self.tabela}, onde={self.onde})"
+
+
+class Deleta:
+    def __init__(self, tabela, onde):
+        self.tabela = tabela
+        self.onde = onde            # Condicao, ou None (sem WHERE apaga todas as linhas)
+
+    def __repr__(self):
+        return f"Deleta({self.tabela}, onde={self.onde})"
+
+
+class Atribuicao:
+    """A parte do SET: coluna = valor. Ex.: nome = 'Ana'"""
+
+    def __init__(self, coluna, valor):
+        self.coluna = coluna
+        self.valor = valor
+
+    def __repr__(self):
+        return f"Atribuicao({self.coluna} = {self.valor!r})"
+
+
+class Atualiza:
+    def __init__(self, tabela, atribuicoes, onde):
+        self.tabela = tabela
+        self.atribuicoes = atribuicoes      # lista de Atribuicao
+        self.onde = onde                    # Condicao, ou None (sem WHERE muda todas as linhas)
+
+    def __repr__(self):
+        return f"Atualiza({self.tabela}, {self.atribuicoes}, onde={self.onde})"
 
 
 # ----------------------------------------------------------------------
@@ -133,10 +167,14 @@ class Parser:
             resultado = self._insere()
         elif token.tipo == PALAVRA and token.valor == "SELECT":
             resultado = self._seleciona()
+        elif token.tipo == PALAVRA and token.valor == "DELETE":
+            resultado = self._deleta()
+        elif token.tipo == PALAVRA and token.valor == "UPDATE":
+            resultado = self._atualiza()
         else:
             raise ErroSQL(
                 f"comando desconhecido '{token.descricao()}' na posição {token.posicao}. "
-                "Use CREATE TABLE, INSERT ou SELECT"
+                "Use CREATE TABLE, INSERT, SELECT, UPDATE ou DELETE"
             )
 
         # O ";" no final é opcional, mas depois dele não pode vir mais nada
@@ -215,21 +253,49 @@ class Parser:
         self._espera_palavra("FROM")
         tabela = self._espera_nome("o nome da tabela")
 
-        onde = None
+        return Seleciona(tabela, self._onde())
+
+    def _deleta(self):
+        # DELETE FROM nome [ WHERE coluna operador valor ]
+        self._espera_palavra("DELETE")
+        self._espera_palavra("FROM")
+        tabela = self._espera_nome("o nome da tabela")
+        return Deleta(tabela, self._onde())
+
+    def _atualiza(self):
+        # UPDATE nome SET coluna = valor , coluna = valor [ WHERE coluna operador valor ]
+        self._espera_palavra("UPDATE")
+        tabela = self._espera_nome("o nome da tabela")
+        self._espera_palavra("SET")
+
+        atribuicoes = [self._atribuicao()]
+        while self._proximo_e_virgula():
+            atribuicoes.append(self._atribuicao())
+
+        return Atualiza(tabela, atribuicoes, self._onde())
+
+    def _atribuicao(self):
+        # coluna = valor
+        coluna = self._espera_nome("o nome da coluna")
+        self._espera_simbolo("=")
+        return Atribuicao(coluna, self._espera_valor())
+
+    def _onde(self):
+        """Lê a parte "WHERE coluna operador valor", se ela existir. Devolve Condicao ou None."""
         token = self._atual()
-        if token is not None and token.tipo == PALAVRA and token.valor == "WHERE":
-            self.pos += 1
-            coluna = self._espera_nome("o nome da coluna")
+        if token is None or token.tipo != PALAVRA or token.valor != "WHERE":
+            return None
 
-            operador = self._atual()
-            if operador is None or operador.tipo != SIMBOLO or operador.valor not in OPERADORES:
-                self._erro_esperava("um operador (=, <>, <, <=, > ou >=)")
-            self.pos += 1
+        self.pos += 1
+        coluna = self._espera_nome("o nome da coluna")
 
-            valor = self._espera_valor()
-            onde = Condicao(coluna, operador.valor, valor)
+        operador = self._atual()
+        if operador is None or operador.tipo != SIMBOLO or operador.valor not in OPERADORES:
+            self._erro_esperava("um operador (=, <>, <, <=, > ou >=)")
+        self.pos += 1
 
-        return Seleciona(tabela, onde)
+        valor = self._espera_valor()
+        return Condicao(coluna, operador.valor, valor)
 
 
 def parseia(tokens):

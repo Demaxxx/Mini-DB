@@ -73,6 +73,33 @@ class TestProgramaMinidb(unittest.TestCase):
         resultado = roda([self.banco], "SELECT * FROM t;")
         self.assertEqual(resultado.stdout.splitlines(), ["João", "(1 linha)"])
 
+    def test_delete_e_update_em_processos_diferentes(self):
+        roda([self.banco], (
+            "CREATE TABLE aluno (id INT, matricula INT, nome CHAR(20));\n"
+            "INSERT INTO aluno VALUES (1, 20260001, 'Ana');\n"
+            "INSERT INTO aluno VALUES (2, 20260002, 'Bruno');\n"
+            "INSERT INTO aluno VALUES (3, 20260003, 'Carla');\n"
+        ))
+
+        segundo = roda([self.banco], (
+            "UPDATE aluno SET nome = 'Ana Maria' WHERE id = 1;\n"
+            "DELETE FROM aluno WHERE id = 2;\n"
+        ))
+        self.assertEqual(segundo.stdout.splitlines(), ["OK 1", "OK 1"])
+
+        terceiro = roda([self.banco], "SELECT * FROM aluno;\n")
+        self.assertEqual(
+            terceiro.stdout.splitlines(),
+            ["1|20260001|Ana Maria", "3|20260003|Carla", "(2 linhas)"],
+        )
+
+    def test_arquivo_sql_de_exemplo_do_delete_e_update(self):
+        resultado = roda([self.banco, os.path.join(RAIZ, "delete_update.sql")])
+        self.assertEqual(resultado.returncode, 0)
+        linhas = resultado.stdout.splitlines()
+        self.assertEqual(linhas[-1], "(0 linhas)")
+        self.assertIn("1|20260001|Ana Maria", linhas)
+
     def test_sem_argumentos_mostra_como_usar(self):
         resultado = roda([])
         self.assertEqual(resultado.returncode, 2)

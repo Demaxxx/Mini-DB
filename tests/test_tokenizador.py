@@ -27,6 +27,12 @@ class TestTokenizador(unittest.TestCase):
         self.assertEqual(tipos_e_valores("select"), [(PALAVRA, "SELECT")])
         self.assertEqual(tipos_e_valores("SeLeCt"), [(PALAVRA, "SELECT")])
 
+    def test_palavras_do_delete_e_do_update(self):
+        self.assertEqual(
+            tipos_e_valores("delete update Set"),
+            [(PALAVRA, "DELETE"), (PALAVRA, "UPDATE"), (PALAVRA, "SET")],
+        )
+
     def test_nomes_viram_minusculos(self):
         self.assertEqual(tipos_e_valores("Aluno"), [(NOME, "aluno")])
         self.assertEqual(tipos_e_valores("nome_2"), [(NOME, "nome_2")])

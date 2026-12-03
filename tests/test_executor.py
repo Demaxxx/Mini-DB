@@ -148,7 +148,7 @@ class TestExecutor(unittest.TestCase):
         with open(self.caminho, "rb") as arquivo:
             dados = arquivo.read()
         self.assertEqual(len(dados), 2 * PAGE_SIZE)            # página 0 (cabeçalho) e 1 (catálogo)
-        self.assertEqual(struct.unpack_from("<4sHH", dados, 0), (b"MDB1", PAGE_SIZE, 1))
+        self.assertEqual(struct.unpack_from("<4sHH", dados, 0), (b"MDB1", PAGE_SIZE, 2))
         self.assertEqual(struct.unpack_from("<H", dados, PAGE_SIZE)[0], 0)     # 0 tabelas
 
     def test_catalogo_fica_na_pagina_1(self):
@@ -158,10 +158,11 @@ class TestExecutor(unittest.TestCase):
 
         pagina1 = PAGE_SIZE
         self.assertEqual(struct.unpack_from("<H", dados, pagina1)[0], 1)       # 1 tabela
-        nome, n_colunas, primeira_pagina = struct.unpack_from("<32sBI", dados, pagina1 + 16)
+        nome, n_colunas, primeira_pagina, pagina_indice = struct.unpack_from("<32sBII", dados, pagina1 + 16)
         self.assertEqual(nome.rstrip(b"\0"), b"aluno")
         self.assertEqual(n_colunas, 3)
         self.assertEqual(primeira_pagina, 2)                  # dados começam na página 2
+        self.assertEqual(pagina_indice, 3)                    # a primeira coluna é INT: índice na página 3
 
     def test_catalogo_e_relido_ao_abrir_o_arquivo(self):
         self.cria_alunos()
@@ -198,9 +199,9 @@ class TestExecutor(unittest.TestCase):
             banco.executa("CREATE TABLE t (n INT, texto CHAR(200));")
             tabela = banco.catalogo.busca("t")
             por_pagina = tabela.registros_por_pagina
-            self.assertEqual(por_pagina, 20)                    # (4096 - 16) // 204
+            self.assertEqual(por_pagina, 19)                    # (4096 - 16) // 205 (1 byte de "ativa" + 4 + 200)
 
-            total = por_pagina * 2 + 5                          # 45 linhas = 3 páginas
+            total = por_pagina * 2 + 5                          # 43 linhas = 3 páginas
             for n in range(total):
                 banco.executa(f"INSERT INTO t VALUES ({n}, 'linha {n}');")
 
@@ -209,14 +210,20 @@ class TestExecutor(unittest.TestCase):
             self.assertEqual(saida[:-1], [f"{n}|linha {n}" for n in range(total)])   # em ordem
 
         with self.abre() as banco:
-            self.assertEqual(banco.executa("SELECT * FROM t WHERE n = 44;"), ["44|linha 44", "(1 linha)"])
+            ultimo = total - 1
+            self.assertEqual(
+                banco.executa(f"SELECT * FROM t WHERE n = {ultimo};"), [f"{ultimo}|linha {ultimo}", "(1 linha)"]
+            )
 
     def test_funciona_com_cache_de_uma_pagina_so(self):
-        with self.abre(capacidade_cache=1) as banco:
+        with self.abre(capacidade_cache=1, max_chaves_indice=4) as banco:
             banco.executa("CREATE TABLE t (n INT, texto CHAR(200));")
             for n in range(45):
                 banco.executa(f"INSERT INTO t VALUES ({n}, 'x');")
-            self.assertEqual(banco.executa("SELECT * FROM t;")[-1], "(45 linhas)")
+            banco.executa("DELETE FROM t WHERE n > 20;")
+            banco.executa("UPDATE t SET texto = 'y' WHERE n = 3;")
+            self.assertEqual(banco.executa("SELECT * FROM t;")[-1], "(21 linhas)")
+            self.assertEqual(banco.executa("SELECT * FROM t WHERE n = 3;"), ["3|y", "(1 linha)"])
 
     # ---------------- Erros: tudo é conferido ANTES de mexer nos dados ----------------
 

@@ -13,7 +13,7 @@ IMPORTANTE: tudo isso é conferido ANTES de mexer nos dados.
 """
 
 from .erros import ErroSQL
-from .parser import CriaTabela, Insere, Seleciona
+from .parser import CriaTabela, Insere, Seleciona, Deleta, Atualiza
 from .catalogo import MAX_NOME, MAX_COLUNAS, MAX_CHAR, MAX_TABELAS
 
 INT_MINIMO = -2 ** 31
@@ -28,6 +28,10 @@ def analisa(comando, catalogo):
         _analisa_insere(comando, catalogo)
     elif isinstance(comando, Seleciona):
         _analisa_seleciona(comando, catalogo)
+    elif isinstance(comando, Deleta):
+        _analisa_deleta(comando, catalogo)
+    elif isinstance(comando, Atualiza):
+        _analisa_atualiza(comando, catalogo)
     else:
         raise ErroSQL("comando desconhecido")
 
@@ -86,19 +90,46 @@ def _analisa_insere(comando, catalogo):
         confere_valor(coluna, valor)
 
 
+def _analisa_onde(tabela, onde):
+    """Confere o WHERE (se existir): a coluna existe e o valor tem o tipo dela."""
+    if onde is None:
+        return
+
+    posicao = tabela.posicao_da_coluna(onde.coluna)
+    if posicao is None:
+        raise ErroSQL(f"a coluna '{onde.coluna}' não existe na tabela '{tabela.nome}'")
+    coluna = tabela.colunas[posicao]
+
+    # No WHERE só confere o TIPO (o texto pode ser maior que o CHAR: só não vai achar nada)
+    if coluna.tipo == "INT" and not isinstance(onde.valor, int):
+        raise ErroSQL(f"a coluna '{coluna.nome}' é INT, mas o valor '{onde.valor}' é um texto")
+    if coluna.tipo == "CHAR" and not isinstance(onde.valor, str):
+        raise ErroSQL(f"a coluna '{coluna.nome}' é CHAR({coluna.tamanho}), mas o valor {onde.valor} é um número")
+
+
 def _analisa_seleciona(comando, catalogo):
     tabela = catalogo.busca(comando.tabela)
+    _analisa_onde(tabela, comando.onde)
 
-    if comando.onde is not None:
-        posicao = tabela.posicao_da_coluna(comando.onde.coluna)
+
+def _analisa_deleta(comando, catalogo):
+    tabela = catalogo.busca(comando.tabela)
+    _analisa_onde(tabela, comando.onde)
+
+
+def _analisa_atualiza(comando, catalogo):
+    tabela = catalogo.busca(comando.tabela)
+
+    colunas_vistas = set()
+    for atribuicao in comando.atribuicoes:
+        posicao = tabela.posicao_da_coluna(atribuicao.coluna)
         if posicao is None:
-            raise ErroSQL(
-                f"a coluna '{comando.onde.coluna}' não existe na tabela '{tabela.nome}'"
-            )
-        coluna = tabela.colunas[posicao]
+            raise ErroSQL(f"a coluna '{atribuicao.coluna}' não existe na tabela '{tabela.nome}'")
+        if atribuicao.coluna in colunas_vistas:
+            raise ErroSQL(f"a coluna '{atribuicao.coluna}' aparece duas vezes no SET")
+        colunas_vistas.add(atribuicao.coluna)
 
-        # No WHERE só confere o TIPO (o texto pode ser maior que o CHAR: só não vai achar nada)
-        if coluna.tipo == "INT" and not isinstance(comando.onde.valor, int):
-            raise ErroSQL(f"a coluna '{coluna.nome}' é INT, mas o valor '{comando.onde.valor}' é um texto")
-        if coluna.tipo == "CHAR" and not isinstance(comando.onde.valor, str):
-            raise ErroSQL(f"a coluna '{coluna.nome}' é CHAR({coluna.tamanho}), mas o valor {comando.onde.valor} é um número")
+        # O novo valor precisa ter o tipo da coluna e caber nela (igual ao INSERT)
+        confere_valor(tabela.colunas[posicao], atribuicao.valor)
+
+    _analisa_onde(tabela, comando.onde)

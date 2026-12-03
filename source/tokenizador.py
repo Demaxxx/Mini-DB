@@ -23,6 +23,7 @@ SIMBOLO = "SIMBOLO"      # pontuação e operadores: ( ) , ; * = < > <= >= <>
 PALAVRAS_RESERVADAS = {
     "CREATE", "TABLE", "INSERT", "INTO", "VALUES",
     "SELECT", "FROM", "WHERE", "INT", "CHAR",
+    "DELETE", "UPDATE", "SET",
 }
 
 SIMBOLOS_DUPLOS = ("<=", ">=", "<>", "!=")

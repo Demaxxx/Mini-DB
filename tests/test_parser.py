@@ -2,7 +2,7 @@
 
 import unittest
 
-from source import ErroSQL, tokeniza, parseia, CriaTabela, Insere, Seleciona
+from source import ErroSQL, tokeniza, parseia, CriaTabela, Insere, Seleciona, Deleta, Atualiza
 
 
 def parse(texto):
@@ -118,12 +118,73 @@ class TestParser(unittest.TestCase):
             parse("SELECT * aluno")
         self.assertIn("FROM", str(contexto.exception))
 
+    # ---------------- DELETE ----------------
+
+    def test_delete_com_where(self):
+        comando = parse("DELETE FROM aluno WHERE id = 2;")
+        self.assertIsInstance(comando, Deleta)
+        self.assertEqual(comando.tabela, "aluno")
+        self.assertEqual((comando.onde.coluna, comando.onde.operador, comando.onde.valor), ("id", "=", 2))
+
+    def test_delete_sem_where_apaga_tudo(self):
+        comando = parse("DELETE FROM aluno")
+        self.assertIsInstance(comando, Deleta)
+        self.assertIsNone(comando.onde)
+
+    def test_delete_sem_from_da_erro(self):
+        with self.assertRaises(ErroSQL) as contexto:
+            parse("DELETE aluno")
+        self.assertIn("FROM", str(contexto.exception))
+
+    def test_delete_com_asterisco_da_erro(self):
+        with self.assertRaises(ErroSQL):
+            parse("DELETE * FROM aluno")
+
+    # ---------------- UPDATE ----------------
+
+    def test_update_com_uma_atribuicao(self):
+        comando = parse("UPDATE aluno SET nome = 'Ana' WHERE id = 1;")
+        self.assertIsInstance(comando, Atualiza)
+        self.assertEqual(comando.tabela, "aluno")
+        self.assertEqual([(a.coluna, a.valor) for a in comando.atribuicoes], [("nome", "Ana")])
+        self.assertEqual((comando.onde.coluna, comando.onde.operador, comando.onde.valor), ("id", "=", 1))
+
+    def test_update_com_varias_atribuicoes(self):
+        comando = parse("UPDATE aluno SET matricula = 5, nome = 'Bia'")
+        self.assertEqual(
+            [(a.coluna, a.valor) for a in comando.atribuicoes], [("matricula", 5), ("nome", "Bia")]
+        )
+        self.assertIsNone(comando.onde)
+
+    def test_update_sem_set_da_erro(self):
+        with self.assertRaises(ErroSQL) as contexto:
+            parse("UPDATE aluno nome = 'Ana'")
+        self.assertIn("SET", str(contexto.exception))
+
+    def test_update_sem_igual_da_erro(self):
+        with self.assertRaises(ErroSQL) as contexto:
+            parse("UPDATE aluno SET nome 'Ana'")
+        self.assertIn("'='", str(contexto.exception))
+
+    def test_update_sem_valor_da_erro(self):
+        with self.assertRaises(ErroSQL):
+            parse("UPDATE aluno SET nome =")
+
+    def test_update_com_virgula_sobrando_da_erro(self):
+        with self.assertRaises(ErroSQL):
+            parse("UPDATE aluno SET nome = 'Ana',")
+
+    def test_update_sem_atribuicao_da_erro(self):
+        with self.assertRaises(ErroSQL):
+            parse("UPDATE aluno SET WHERE id = 1")
+
     # ---------------- Erros gerais ----------------
 
     def test_comando_desconhecido_da_erro(self):
         with self.assertRaises(ErroSQL) as contexto:
             parse("DROP TABLE aluno")
         self.assertIn("comando desconhecido", str(contexto.exception))
+        self.assertIn("UPDATE ou DELETE", str(contexto.exception))
 
     def test_texto_sobrando_no_fim_da_erro(self):
         with self.assertRaises(ErroSQL) as contexto:

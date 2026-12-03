@@ -1,4 +1,4 @@
-"""Pacote do MiniDB: M1 (storage.py), M2 (cache.py), M3 (btree.py) e M4 (SQL)."""
+"""Pacote do MiniDB: M1 (storage.py), M2 (cache.py), M3 (btree.py), M4 (SQL) e remoção/atualização."""
 
 from .storage import (
     PAGE_SIZE,
@@ -17,7 +17,7 @@ from .cache import BufferPool, PageCache
 from .btree import BPlusTree, MAX_CHAVES
 from .erros import ErroSQL
 from .tokenizador import tokeniza, divide_em_comandos
-from .parser import parseia, CriaTabela, Insere, Seleciona, Condicao
+from .parser import parseia, CriaTabela, Insere, Seleciona, Deleta, Atualiza, Atribuicao, Condicao
 from .catalogo import Catalogo, Tabela, Coluna
 from .semantica import analisa
 from .executor import MiniDB

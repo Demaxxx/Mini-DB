@@ -1,4 +1,4 @@
- Anotações — MiniDB
+# Anotações — MiniDB
 
 ## Pergunta (M1)
 
@@ -81,11 +81,28 @@ Mais detalhes em `notes/M3.md`.
 - O banco agora entende `CREATE TABLE`, `INSERT` e `SELECT *` (com `WHERE`). O caminho de um comando tem 4 passos: **tokenizador** (quebra o texto em peças), **parser** (confere a ordem e monta a árvore sintática), **análise semântica** (a tabela e as colunas existem? o tipo bate?) e **execução** (um `if` por comando).
 - O **catálogo** (lista de tabelas) fica **na página 1** do arquivo e é relido ao abrir. Uma tabela que não existe é recusada **antes** de tocar nos dados.
 - **Como o arquivo é organizado:** página 0 = cabeçalho (assinatura `MDB1`, tamanho da página, versão); página 1 = catálogo; página 2 em diante = dados das tabelas.
-- **Catálogo (página 1):** a quantidade de tabelas e uma ficha de tamanho fixo por tabela: nome (32 bytes), quantidade de colunas, primeira página de dados e até 8 colunas (nome, tipo e tamanho). Cabem 13 tabelas.
-- **Linhas:** cada tabela é uma fila de páginas ligadas. A linha tem tamanho fixo: `INT` ocupa 4 bytes e `CHAR(n)` ocupa n bytes (texto em UTF-8 com zeros no final). Na tabela `aluno (id INT, matricula INT, nome CHAR(20))` cada linha tem 28 bytes e cabem 145 por página.
+- **Catálogo (página 1):** a quantidade de tabelas e uma ficha de tamanho fixo por tabela: nome (32 bytes), quantidade de colunas, primeira página de dados, página meta do índice e até 8 colunas (nome, tipo e tamanho). Cabem 13 tabelas.
+- **Linhas:** cada tabela é uma fila de páginas ligadas. O slot de uma linha tem tamanho fixo: 1 byte de "ativa" (1 = tem linha, 0 = apagada), `INT` ocupa 4 bytes e `CHAR(n)` ocupa n bytes (texto em UTF-8 com zeros no final). Na tabela `aluno (id INT, matricula INT, nome CHAR(20))` cada slot tem 29 bytes e cabem 140 por página.
 - O `;` não é obrigatório no último comando. Nomes e palavras reservadas não diferenciam maiúsculas de minúsculas. Erros mostram a mensagem e o programa segue para o próximo comando.
-- Cada `CREATE` e `INSERT` já grava no disco, então os dados estão no arquivo quando outro processo abre o banco.
+- Cada `CREATE`, `INSERT`, `UPDATE` e `DELETE` já grava no disco, então os dados estão no arquivo quando outro processo abre o banco.
 - Teste da meta do M4 (`python minidb.py dados.db consultas.sql`): o `CREATE` e os dois `INSERT` respondem `OK`, `OK 1` e `OK 1`; em outro processo, o `SELECT` devolve `1|20260001|Ana`, `2|20260002|Bruno` e `(2 linhas)`.
-- O `WHERE` filtra lendo a tabela toda. Usar o índice B+ nele fica para o M5.
+- O `WHERE` filtra lendo a tabela toda, exceto `WHERE primeira_coluna = valor`, que usa o índice B+ (veja a seção abaixo).
 
 Mais detalhes em `notes/M4.md`.
+
+## Extra — DELETE, UPDATE e remoção na árvore B+, em resumo
+
+- Comandos novos: `DELETE FROM tabela [WHERE ...]` e `UPDATE tabela SET coluna = valor [, ...] [WHERE ...]`. A resposta é `OK n` (n = linhas afetadas).
+- Para a árvore B+ ser usada de verdade, **toda tabela cuja primeira coluna é `INT` ganha um índice** (uma árvore B+ dentro do arquivo do banco): `valor da coluna -> (página, slot)`. Por isso essa coluna não pode se repetir. `WHERE primeira_coluna = valor` usa o índice.
+- **DELETE:** acha as linhas, zera o slot de cada uma (o byte "ativa" vira 0; o slot é reaproveitado depois) e tira a chave do índice com `BPlusTree.remover`.
+- **Remoção na árvore:** todo nó que não é a raiz precisa ter pelo menos `max_chaves ÷ 2` chaves. Se um nó fica abaixo disso (underflow), o pai conserta:
+  1. **Redistribuição:** se um vizinho tem chave de sobra (primeiro o da esquerda, depois o da direita), o nó pega uma emprestada. Na folha a chave guia do pai é atualizada; no nó interno a chave gira pelo pai (a do pai desce e a do vizinho sobe).
+  2. **Fusão:** se os vizinhos estão no mínimo, o nó e um vizinho viram um só. A chave guia sai do pai (no nó interno, ela desce para o meio dos dois).
+  3. A fusão tira uma chave do pai, que pode ficar pequeno também: o conserto **sobe até a raiz**. Se a raiz (interna) fica sem chaves, o único filho vira a raiz e a árvore perde um nível.
+- A página do nó que foi absorvido vai para uma **lista de páginas livres** (na página meta do índice) e é reaproveitada pelas próximas divisões.
+- **UPDATE:** em coluna comum, só sobrescreve o slot (o índice não muda). Na coluna do índice, tira a chave antiga e coloca a nova (a linha fica no mesmo slot). Valor repetido, ou mudar a chave de várias linhas de uma vez, dá erro, e tudo é conferido antes de mexer em qualquer linha.
+- O formato do arquivo mudou (versão 2). Um `.db` antigo do M4 é recusado com mensagem clara: é só criar outro.
+- Teste na demonstração (`python demo.py`): 12 linhas indexadas com nós de até 4 chaves. `DELETE ... WHERE id = 80` e depois `id = 70` fazem 1 redistribuição cada; `DELETE ... WHERE id <= 60` faz 3 fusões; e o último `DELETE` funde mais uma vez e a árvore volta a ter só a raiz (altura 1). Depois de fechar e abrir o banco, o resultado é o mesmo.
+
+Mais detalhes, com desenhos de cada caso, em `notes/DELETE_UPDATE.md`.
+

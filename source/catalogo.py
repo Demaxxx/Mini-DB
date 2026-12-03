@@ -11,20 +11,27 @@ Como o arquivo do banco é organizado (páginas de 4096 bytes):
 
     página 0      -> cabeçalho do arquivo (assinatura "MDB1", tamanho da página, versão)
     página 1      -> catálogo (este arquivo)
-    página 2 em diante -> dados das tabelas
+    página 2 em diante -> dados das tabelas e nós dos índices (árvores B+)
 
 Layout da página 1 (catálogo):
 
     Cabeçalho (16 bytes): quantidade de tabelas (2 bytes) | reservado (14 bytes)
     Depois, uma "ficha" de tamanho fixo para cada tabela:
         nome (32 bytes) | quantidade de colunas (1) | primeira página de dados (4)
-        e 8 espaços de coluna, cada um com: nome (32) | tipo (1) | tamanho (1)
+        | página meta do índice (4) | 8 espaços de coluna, cada um com:
+        nome (32) | tipo (1) | tamanho (1)
+
+Índice: se a PRIMEIRA coluna da tabela é INT, a tabela ganha uma árvore B+ que
+guarda "valor da coluna -> (página, slot) da linha". Por isso o valor da primeira
+coluna não pode se repetir. Se ela não é INT, a tabela não tem índice
+(página meta do índice = 0).
 """
 
 import struct
 
 from .erros import ErroSQL
 from .storage import PAGE_SIZE, HEADER_SIZE
+from .btree import BPlusTree, MAX_CHAVES
 
 TAMANHO_INT = 4            # um INT ocupa 4 bytes
 MAX_NOME = 32              # tamanho máximo do nome de tabela ou coluna (em bytes)
@@ -35,8 +42,8 @@ CODIGO_TIPO = {"INT": 1, "CHAR": 2}
 NOME_TIPO = {1: "INT", 2: "CHAR"}
 
 FORMATO_CATALOGO = "<H"                                   # quantidade de tabelas
-FORMATO_TABELA = "<32sBI" + "32sBB" * MAX_COLUNAS         # uma ficha de tabela
-TAMANHO_FICHA = struct.calcsize(FORMATO_TABELA)           # 309 bytes
+FORMATO_TABELA = "<32sBII" + "32sBB" * MAX_COLUNAS        # uma ficha de tabela
+TAMANHO_FICHA = struct.calcsize(FORMATO_TABELA)           # 313 bytes
 MAX_TABELAS = (PAGE_SIZE - HEADER_SIZE) // TAMANHO_FICHA  # 13 tabelas
 
 PAGINA_CATALOGO = 1
@@ -57,17 +64,19 @@ class Coluna:
 
 
 class Tabela:
-    """Uma tabela: nome, colunas e a página onde começam os dados dela."""
+    """Uma tabela: nome, colunas, a página onde começam os dados e o índice (se tiver)."""
 
-    def __init__(self, nome, colunas, primeira_pagina):
+    def __init__(self, nome, colunas, primeira_pagina, pagina_indice=0):
         self.nome = nome
         self.colunas = colunas
         self.primeira_pagina = primeira_pagina
+        self.pagina_indice = pagina_indice      # página meta da árvore B+ (0 = sem índice)
+        self.arvore = None                      # a árvore B+ já aberta (o Catalogo preenche)
 
     @property
     def tamanho_registro(self):
-        """Quantos bytes ocupa uma linha da tabela (soma das colunas)."""
-        return sum(coluna.tamanho for coluna in self.colunas)
+        """Quantos bytes ocupa uma linha na página: 1 byte de "linha ativa" + as colunas."""
+        return 1 + sum(coluna.tamanho for coluna in self.colunas)
 
     @property
     def registros_por_pagina(self):
@@ -84,8 +93,9 @@ class Tabela:
 class Catalogo:
     """Lê e grava a lista de tabelas na página 1 do arquivo."""
 
-    def __init__(self, cache):
+    def __init__(self, cache, max_chaves_indice=MAX_CHAVES):
         self.cache = cache
+        self.max_chaves_indice = max_chaves_indice    # tamanho dos nós dos índices novos
         self.tabelas = {}           # nome da tabela -> Tabela
         self._le_da_pagina()
 
@@ -103,9 +113,15 @@ class Catalogo:
         return self.tabelas[nome]
 
     def cria_tabela(self, nome, colunas):
-        """Cria a tabela: reserva a primeira página de dados e grava o catálogo."""
+        """Cria a tabela: reserva a primeira página de dados, cria o índice e grava o catálogo."""
         primeira_pagina = self.cache.nova_pagina()      # página nova e vazia
         tabela = Tabela(nome, colunas, primeira_pagina)
+
+        # A primeira coluna sendo INT, a tabela ganha uma árvore B+ (índice) nessa coluna
+        if colunas[0].tipo == "INT":
+            tabela.arvore = BPlusTree(self.cache, max_chaves=self.max_chaves_indice, nova=True)
+            tabela.pagina_indice = tabela.arvore.pagina_meta
+
         self.tabelas[nome] = tabela
         self._grava_na_pagina()
         return tabela
@@ -127,17 +143,21 @@ class Catalogo:
             nome = campos[0].rstrip(b"\0").decode("utf-8")
             n_colunas = campos[1]
             primeira_pagina = campos[2]
+            pagina_indice = campos[3]
 
             colunas = []
             for i in range(n_colunas):
-                nome_coluna, codigo, tamanho = campos[3 + i * 3: 6 + i * 3]
+                nome_coluna, codigo, tamanho = campos[4 + i * 3: 7 + i * 3]
                 colunas.append(Coluna(
                     nome_coluna.rstrip(b"\0").decode("utf-8"),
                     NOME_TIPO[codigo],
                     tamanho,
                 ))
 
-            self.tabelas[nome] = Tabela(nome, colunas, primeira_pagina)
+            tabela = Tabela(nome, colunas, primeira_pagina, pagina_indice)
+            if pagina_indice != 0:
+                tabela.arvore = BPlusTree(self.cache, pagina_meta=pagina_indice)   # abre o índice
+            self.tabelas[nome] = tabela
             posicao += TAMANHO_FICHA
 
     def _grava_na_pagina(self):
@@ -146,7 +166,8 @@ class Catalogo:
 
         posicao = HEADER_SIZE
         for tabela in self.tabelas.values():
-            campos = [tabela.nome.encode("utf-8"), len(tabela.colunas), tabela.primeira_pagina]
+            campos = [tabela.nome.encode("utf-8"), len(tabela.colunas),
+                      tabela.primeira_pagina, tabela.pagina_indice]
             for coluna in tabela.colunas:
                 campos += [coluna.nome.encode("utf-8"), CODIGO_TIPO[coluna.tipo], coluna.tamanho]
             # Os espaços de coluna que sobram ficam zerados
